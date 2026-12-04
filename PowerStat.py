@@ -5,8 +5,6 @@
 #
 import sys
 import os
-#from os import stat as osstat  # See lsanc.py for example
-#import codecs
 import stat
 import math
 import time
@@ -14,13 +12,11 @@ from typing import Any, Dict, Union
 import re
 import pwd
 import grp
-#from functools import partial
 
 PY3 = sys.version_info[0] == 3
 if (PY3 and sys.version_info[1] < 7):
     def isascii(s):
-        if (re.match(r'^[[:ascii:]]+$', s)): return True
-        return False
+        return all(ord(c) < 128 for c in s)
 
 __metadata__ = {
     "title"        : "PowerStat",
@@ -30,7 +26,7 @@ __metadata__ = {
     "type"         : "http://purl.org/dc/dcmitype/Software",
     "language"     : "Python 3.7",
     "created"      : "2020-11-23",
-    "modified"     : "2021-08-31",
+    "modified"     : "2026-12-04",
     "publisher"    : "http://github.com/sderose",
     "license"      : "https://creativecommons.org/licenses/by-sa/3.0/"
 }
@@ -54,13 +50,16 @@ rather than just single letters to specify the datum desired.
 This will do the same thing as `stat [file]'. Except it isn't right yet.
 It does have `-x` to display a more readable form.
 
+Like `stat`, this reports on a symbolic link itself (via `lstat`) unless
+`-L` is given, in which case it reports on the link's target.
+
 The most visible change is that the -f (format) option can take names
 instead of just single letters for what to show. See below under "Formats".
 
 ==Usage as Library==
 
     import PowerStat
-    statFormat = "-%Hu%Mu%Lu%Hg%Mg%Lg%Ho%Mo%Lo  %8su %8sg %6ds %12sm %sn"
+    statFormat = "%Sp %2l %-8Su %-8Sg %8z %Sm %N"
     ps = PowerStat.PowerStat(statFormat)
     for f in myFiles:
         print(ps.format(f))
@@ -73,13 +72,13 @@ Items that don't have %-codes in normal `stats` can be gotten using similar
 syntax, but replacing the final single-letter code (such as 'm' for modification
 time), by `{name}`, where name is any of identifiers specified at
 (for example) [https://docs.python.org/3/library/stat.html] (such as UF_HIDDEN
-and many others).
+and many others). [not yet implemented]
 
 ==Additions==
 
 This package also provide a few generally-useful methods, such as:
 
-* PowerStat.StatItem.getFlag(s) -- givne either a path or an os.stat_result,
+* PowerStat.StatItem.getFlag(s) -- given either a path or an os.stat_result,
 return the flag character like "ls -F" appends to file names ("/" for directories, etc.).
 
 ==Formats==
@@ -92,7 +91,7 @@ The first several fields of a format item are very similar to those of `sprintf`
 Python `format()` [https://docs.python.org/3.9/library/string.html#formatspec].
 
 * Optional flags: Any of all of [#+-0] for affect leading zeros, signs, left-alignment, etc.
-    #  Prefixes octal with '0', hex with '0x'
+    #  Prefixes octal with '0o', hex with '0x'
     +  Always show sign
     -  Left-align (vs. '<' in Python)
     0  Left-pad with 0 instead of space
@@ -103,7 +102,7 @@ May also want a modifier to magnitude suffixes, like `-H` for many commands.
 
 * size (digits) for minimum field width
 
-* precision ("." + digits)
+* precision ("." + digits). For strings (S), this truncates to that width.
 
 * fmtCode
     D  decimal
@@ -113,20 +112,25 @@ May also want a modifier to magnitude suffixes, like `-H` for many commands.
     F  float
     S  string
 
-For some fields, like 'u' for user, the 'S' form is a name, and the H form is the id.
-S for dates uses `strftime` formats.
+For some fields, like 'u' for user, the 'S' form is a name, and the D form is the id.
+S for dates uses `strftime` formats (see --timeFormat); without S, dates are
+epoch seconds (F with a precision gives fractional seconds).
 
 Python also has 'b' for binary, 'c' for char conversion of an int, 'x' vs. 'X' to
 control the case of [A-F], and 'n' to insert number separators. Also, they're
 lower case except for 'X'. For floats, [eEfFgGn%] are added.
 
-Truncation (max width) would also be nice, esp. for strings.
-
 * sub [HML] only applies to p (permissions), d (device a file is on),
 r (device number for specials), and T (file type like `ls -F`). `sub` selects the
-"High", "Middle", or "Low" aspect
+"High", "Middle", or "Low" aspect:
+    p  H: file type (as a char with S, e.g. '-' or 'd'; else mode >> 12)
+       M: with S, user rwx; else the setuid/setgid/sticky bits
+       L: with S, group and other rwx; else mode & 0o777
+       (so "%SHp%SMp%SLp" gives the same as "%Sp", like `ls -l`)
+    d, r  H: major device number; L: minor device number
+    T  H: long descriptive name ("Directory"); otherwise the `ls -F` char
 
-* dataum -- the actual data item being rendered:
+* datum -- the actual data item being rendered:
     d  device       device (for files)
     i  inode        inode
     p  perm         type and permissions
@@ -136,8 +140,8 @@ r (device number for specials), and T (file type like `ls -F`). `sub` selects th
     r  device       number (for specials)
     a  atime        access time (times have special format controls)
     m  mtime        modification time
-    c  ctime        creation time
-    B  btime        inode birth time
+    c  ctime        inode status-change time (NOT creation time; see B)
+    B  btime        inode birth time (not available on all platforms)
     z  bytes        size in bytes
     b  blocks       size in blocks
     k  pblock       preferred block size
@@ -146,30 +150,30 @@ r (device number for specials), and T (file type like `ls -F`). `sub` selects th
     N  name         full name
     R  path         absolute path
     T  type         type (as in `ls -F`)
-    Y  target       symlink target
+    Y  target       symlink target (with explicit S, prefixed by ' -> ')
     Z  ???          ('major,minor' for character or block special files, otherwise size)
 
 Added items:
-    x  extension    file extension (not including the '.')
+    x  extension    file extension (not including the '.')  [not yet implemented]
                     base name without extension
 
 ??? The preceding fields also get synonyms? space sep inside the ()?
 
 
 You can also use, for any of these, the mnemonic name shown above, instead of just
-a single letter.
+a single letter. [not yet implemented]
 
 For example, instead of
 
-    stat -f "-%Hu%Mu%Lu%Hg%Mg%Lg%Ho%Mo%Lo  %8su %8sg %6ds %12sm %sn"
+    stat -f "%Sp %l %Su %Sg %z %Sm %N"
 
-you could say:
+you could say something like:
 
-    stat -f "-%(Hu)%(Mu)%(Lu)%(Hg)%(Mg)%(Lg)%(Ho)%(Mo)%(Lo  )%(8su )%(8sg )%(6ds )%(12sm )%sn"
+    stat -f "%(S perm) %(nlinks) %(S user) %(S group) %(bytes) %(S mtime) %(name)"
 
 ==Examples==
 
-* %uS gets the user name as a string.
+* %Su gets the user name as a string.
 
 
 =Related Commands=
@@ -182,30 +186,30 @@ you could say:
 
 This option is also available here. `man stat` (at least on MacOS) does not explain
 the format. It is all decimal fields except for the third field, which is octal
-(as usual for permissions bits). The fields in order represent (afaict):
+(as usual for permissions bits). The fields in order are (per the BSD source,
+`"%d %i %#p %l %u %g %r %z %a %m %c %B %k %b %f"`):
 
-        st.ST_DEV
-        st.ST_INO
-        st.mode
-        st.ST_NLINK
-        st.ST_UID
-        st.ST_GID
-        ?????
-        st.ST_SIZE
-        st.ST_ATIME
-        st.ST_MTIME
-        st.ST_CTIME
+        st.st_dev
+        st.st_ino
+        st.st_mode
+        st.st_nlink
+        st.st_uid
+        st.st_gid
+        st.st_rdev
+        st.st_size
+        st.st_atime
+        st.st_mtime
+        st.st_ctime
         st.st_birthtime
         st.st_blksize
         st.st_blocks
-        st.st_rdev
+        st.st_flags
         path
 
 Other fields may exist on various OSes, for example:
         st.st_atime_ns
         st.st_mtime_ns
         st.st_ctime_ns
-        st.st_flag
         st.st_gen
         st.st_fstype
         st.st_rsize
@@ -217,21 +221,22 @@ Other fields may exist on various OSes, for example:
 
 * Get defailt output format into sync with `stat` command.
 * Add `-l' to output like `ls -lT` (like stat).
-* Add `-L` to use stat() instead of lstat()
 * Sync up with rest of `stat` options: -F -q -r -s.
-* Split device number in -x to match `stat`.
+* Named datums, %{name}, and the 'x' extension datum.
+* Birth time on Linux (would need statx(2), e.g. via ctypes).
 
 
 =Known bugs and Limitations=
 
 Unfinished.
 
-stat sometimes returns a mode greater than 0x7777. Not sure what the
-extra bits are for, yet. But they're stripped with -x so the output matches
-`stat -x`, and then (if present) reported on a separate line.
-
 Does not catch and report %-codes that violate the syntax rules. They're just
-ignored.
+left in the output as literal text.
+
+Birth time (B, and in -r and -x) is unavailable where Python's `os.stat_result`
+lacks `st_birthtime` (notably Linux); it shows as '-' (or 0 in -r).
+
+`%Sd` gives the device number, not the device name.
 
 Finish `--oFormat`.
 
@@ -243,6 +248,14 @@ Finish `--oFormat`.
 * 2021-08-31: Add --namedStatFormats.
 * 2021-09-15: Fix bug calculating format() %-strings when fmtCode omitted.
 * 2021-12-13: Add -n, -x like `stat`, --human; placeholders for some more.
+* 2026-12-04: Fixes by Claude (Anthropic), at SJD's request: time formatting
+(strftime needs a struct_time; S on times now works); permission bits and
+mode masks (the "high bits" were just S_IFMT); flag regex (accidental range)
+and multi-digit widths; major/minor via os.major/os.minor; -r field order
+(rdev, flags); st_birthtime fallback where missing; lstat by default, plus -L;
+implement b k v f N R T Y Z; fix the predefined formats; usable as a library
+without the command-line `args`; -x splits device number and adds Birth.
+Drop dead munge().
 
 ==Rights=
 
@@ -263,7 +276,9 @@ or [https://github.com/sderose].
 args = None
 
 def log(lvl:int, msg:str) -> None:
-    if (not args or args.verbose >= lvl): sys.stderr.write(msg + "\n")
+    if (args): verbose = args.verbose
+    else: verbose = 0
+    if (verbose >= lvl): sys.stderr.write(msg + "\n")
 def warning0(msg:str) -> None: log(0, msg)
 def warning1(msg:str) -> None: log(1, msg)
 def warning2(msg:str) -> None: log(2, msg)
@@ -296,7 +311,7 @@ def fatal(msg:str) -> None: log(0, msg); sys.exit()
 #
 # Special chars:
 #    -B    Force printing of non-printable characters in file names
-#          as \xxx, where xxx is the numeric value of the character in octal.
+#          as \\xxx, where xxx is the numeric value of the character in octal.
 #    -b    As -B, but use C escape codes whenever possible.
 #    -q    Print non-graphic characters in file names as `?'; default for tty.
 #    -v    Raw print non-graphic characters; default when output for non-tty.
@@ -311,16 +326,16 @@ def fatal(msg:str) -> None: log(0, msg); sys.exit()
 #
 # ******* The mnemonics used below are based on `ls` options (q.v).
 #
-permBits = "%SHp%SMp%SLp"
+permBits = "%SHp%SMp%SLp"  # Same as "%Sp"
 statFormats:Dict[str, str] = {
         # 0----+----1----+----2----+----3----+----4----+----5----+----6----+
-    "ls_l":    "-" + permBits + "  %8su %8sg %6ds %12sm %sn",
-        # -rwxr-xr-x  1 sderose  staff    21K Jul 13 13:35 BlockFormatter.py
-    "ls_g":    "-" + permBits + "  %8sg %6ds %12sm %sn",
-        # -rwxr-xr-x  1 staff    21K Jul 13 13:35 BlockFormatter.py
-    "ls":      "%sn",
+    "ls_l":    permBits + " %2l %-8Su %-8Sg %8z %Sm %N%SY",
+        # -rwxr-xr-x  1 sderose  staff     21K 2021-07-13T13:35:00 EDT BlockFormatter.py
+    "ls_g":    permBits + " %2l %-8Sg %8z %Sm %N%SY",
+        # -rwxr-xr-x  1 staff        21K 2021-07-13T13:35:00 EDT BlockFormatter.py
+    "ls":      "%N",
         # BlockFormatter.py
-    #"ls_F":    ""
+    "ls_F":    "%N%T",
         # BlockFormatter.py*
 }
 
@@ -343,53 +358,60 @@ class StatItem:
 
     Also track where in the input string the field-spec was found, so we can
     replace them correctly later.
-        flag    [#+-0 ]                # sign, padding, justify,...
-        siz     \\d                    # columns
+        flag    [-#+0 ]                # sign, padding, justify,...
+        siz     \\d+                   # columns
         prc     \\.\\d+                # precision
         fmtCode [DOUXFS]               # dec, oct, udec, hex, float, str
         subCode [HLM]                  # which part for pdrT
-        datum   [diplugramcBzbkfvNTYZ] # what actual data item
+        datum   [BNRTYZabcdfgiklmpruvz] # what actual data item
     There are also specials like %[nt%@].
     """
 
-    # Map each chosen datum (see `stat`) to the sprintf field type it defaults to.
+    # Map each datum (see `stat`) to its default fmtCode and the type of its value.
     defaultFmtCodes = {
         # The first few are not in struct stat:
-        #datum code actual-type
-        "N": ( "s", str ),       # The name of the file.
-        "T": ( "s", str ),       # Flag as in ls -F, or more if 'H' given.
-        "Y": ( "s", str ),       # The target of a symbolic link.
-        "Z": ( "s", str ),       # ``major,minor'' from rdev for special else size
-        #code:  ( sprintfType, datumType )
-        "B": ( "t", Epoch ),     # inode birth time
-        "a": ( "t", Epoch ),     # access time
-        "b": ( "d", Unsigned ),  # Number of blocks allocated for file.
-        "c": ( "t", Epoch ),     # creation time
-        "d": ( "s", str ),       # Device upon which file resides.
-        "f": ( "?", str ),       # User defined flags for file.
-        "g": ( "d", Unsigned ),  # Group ID of file's owner.
-        "i": ( "d", Unsigned ),  # file's inode number.
-        "k": ( "d", Unsigned ),  # Optimal file system I/O operation block size.
-        "l": ( "d", Unsigned ),  # Number of hard links to file.
-        "m": ( "t", Epoch ),     # mod time
-        "p": ( "s", str ),       # File type and permissions.
-        "r": ( "d", Unsigned ),  # Device number for special files.
-        "u": ( "d", Unsigned ),  # User id of file's owner
-        "v": ( "d", Unsigned ),  # Inode generation number.
-        "z": ( "d", Unsigned ),  # The size of file in bytes.
+        #code:  ( fmtCode, datumType )
+        "N": ( "S", str ),       # The name of the file.
+        "R": ( "S", str ),       # The absolute path of the file.
+        "T": ( "S", str ),       # Flag as in ls -F, or more if 'H' given.
+        "Y": ( "S", str ),       # The target of a symbolic link.
+        "Z": ( "S", str ),       # ``major,minor'' from rdev for special else size
+        "B": ( "D", Epoch ),     # inode birth time
+        "a": ( "D", Epoch ),     # access time
+        "b": ( "D", Unsigned ),  # Number of blocks allocated for file.
+        "c": ( "D", Epoch ),     # inode status-change time (not creation!)
+        "d": ( "D", Unsigned ),  # Device upon which file resides.
+        "f": ( "D", Unsigned ),  # User defined flags for file.
+        "g": ( "D", Unsigned ),  # Group ID of file's owner.
+        "i": ( "D", Unsigned ),  # file's inode number.
+        "k": ( "D", Unsigned ),  # Optimal file system I/O operation block size.
+        "l": ( "D", Unsigned ),  # Number of hard links to file.
+        "m": ( "D", Epoch ),     # mod time
+        "p": ( "O", Unsigned ),  # File type and permissions.
+        "r": ( "D", Unsigned ),  # Device number for special files.
+        "u": ( "D", Unsigned ),  # User id of file's owner
+        "v": ( "D", Unsigned ),  # Inode generation number.
+        "z": ( "D", Unsigned ),  # The size of file in bytes.
     }
+
+    # Map our fmtCodes to Python %-conversions
+    pyConversions = { "D":"d", "O":"o", "U":"d", "X":"x", "F":"f", "S":"s" }
+
+    escapes = { "n":"\n", "t":"\t", "%":"%", "@":"@" }
+
+    warnedNoBirth = False  # Only warn once about missing st_birthtime
 
     @staticmethod
     def getItemRegex():
         """Set up regex to parse a single %... item spec from the format string.
         This captures all the parts into named capture buffers.
         """
-        flag    = r'(?P<flag>[#+-0 ])?'         # sign, padding, justify,...
-        siz     = r'(?P<siz>\d)?'
-        prc     = r'(?P<prc>\.\d+)?'            # only for time fields
+        flag    = r'(?P<flag>[-#+0 ])?'         # sign, padding, justify,...
+        siz     = r'(?P<siz>\d+)?'
+        prc     = r'(?P<prc>\.\d+)?'
         fmtCode = r'(?P<fmtCode>[DOUXFS])?'     # dec, oct, udec, hex, float, str
         sub     = r'(?P<sub>[HLM])?'            # which part for pdrT
-        datum   = r'(?P<datum>[BNTYZabcdfgiklmpruvz])'
+        datum   = r'(?P<datum>[BNRTYZabcdfgiklmpruvz])'
 
         # Consistency check
         datumsInTable = "".join(sorted(StatItem.defaultFmtCodes.keys()))
@@ -407,32 +429,25 @@ class StatItem:
         self.pctString   = mat.group(0)
         self.startOffset = mat.start(0)
         self.endOffset   = mat.end(0)
-        self.esc         = mat.group('esc') or False
-        self.flag        = mat.group('flag') or ''     # [#+-0 ]?
+        self.esc         = mat.group('esc') or ''
+        self.flag        = mat.group('flag') or ''     # [-#+0 ]?
         self.siz         = self.intCap(mat, 'siz')     # min field width
         self.prc         = mat.group('prc') or ''      # .precision
         self.fmtCode     = mat.group('fmtCode') or ''  # [DOUXFS]?
-        # decimal, octal, unsigned dec, hex, float (only a/m/c timespecs), str
+        self.explicitFmt = bool(self.fmtCode)
         self.subCode     = mat.group('sub') or ''      # [HML]?
-        self.datum       = mat.group('datum')          # field specifier char
-        self.typ         = None                        # per defaultFmtCodes (?)
+        self.datum       = mat.group('datum') or ''    # field specifier char
+        self.typ         = None                        # per defaultFmtCodes
+        self.sprintfCode = ''
 
-        self.sprintfCode = "%"
-        if (self.flag in "+-0"): self.sprintfCode += self.flag
-        if (self.siz): self.sprintfCode += str(self.siz)
-        if (self.prc): self.sprintfCode += self.prc
+        if (self.esc): return
 
-        if (self.fmtCode is None or self.fmtCode == ''):
-            dft, self.typ = self.defaultFmtCodes[self.datum]
-            warning1("fmtCode empty, dft '%s' typ '%s'." % (dft, self.typ))
-            if (dft!='t'): self.sprintfCode += dft
-            else: self.sprintfCode += 's'  # times are strings...
-        elif (self.fmtCode in "DOUXFS"):
-            self.sprintfCode += self.fmtCode.lower()
-            warning1("fmtCode '%s' in DOUXFS '%s'." % (self.fmtCode, self.fmtCode.lower()))
-        else:
-            assert False, "Bad fmtCode '%s' in:\n%s" % (self.fmtCode, self.tostring())
-        warning1("Created format item: '%s'\n%s" % (self.sprintfCode, self.tostring()))
+        dft, self.typ = self.defaultFmtCodes[self.datum]
+        if (not self.fmtCode): self.fmtCode = dft
+        self.sprintfCode = ("%" + self.flag
+            + (str(self.siz) if self.siz else '')
+            + self.prc + self.pyConversions[self.fmtCode])
+        warning2("Created format item: '%s'\n%s" % (self.sprintfCode, self.tostring()))
 
     def tostring(self) -> str:
         buf = "From '%s':\n" % (self.pctString or "-none-")
@@ -453,230 +468,138 @@ class StatItem:
         except TypeError:
             return int(default)
 
-    def munge(self, st:os.stat_result):  # TODO: FIX, divide parse/store from format
-        """Interpret one '%'-code, as defined by *nix 'stat' command.
+    def padString(self, s:str) -> str:
+        """Apply just the width and left-justification to a string, for cases
+        where the value is a string but the format asked for a number.
         """
-        if (self.mat.group('esc')):
-            k = self.mat.group('esc')[1]
-            if (k == 'n'): return('\n')
-            elif (k == 't'): return('\t')
-            elif (k == '%'): return('%')
-            elif (k == '@'): return('@')
-            else: raise ValueError(
-                "Unrecognized escape '%s'." % (self.mat.group('esc')))
+        code = ("%" + ("-" if "-" in self.flag else "")
+            + (str(self.siz) if self.siz else "") + "s")
+        return code % (s)
 
-        if (self.mat.group('datumName')):
-            fmtCode = 's'
-            raise ValueError(
-                "Not yet supported: %s." % (self.mat.group('datumName')))
-        else:
-            datumCode = self.mat.group('datum')
-            if (datumCode == 'p'): fmtCode = 'o'
-            elif (datumCode in 'amc'): fmtCode = 'd'
-            elif (datumCode in 'YTN'): fmtCode = 's'
-            else: fmtCode = 'u'
-
-        flag = ''  # [#+-0 ] for sign, padding, justify,...
-        if self.mat.group('flag'): flag = self.mat.group('flag')
-        siz = ''
-        if self.mat.group('siz'): flag = self.mat.group('siz')
-        prc = ''
-        if self.mat.group('prc'): flag = self.mat.group('prc')
-        if self.mat.group('fmtCode'):
-            if (self.mat.group('fmtCode') == 'Y'): fmtCode = 's'
-            else: fmtCode = self.mat.group('fmtCode').lower()
-        sub = ''
-        if self.mat.group('sub'):
-            if (datumCode not in 'pdrT'): raise ValueError(
-                "sub code '%s' used for field '%d', not allowed." %
-                (sub, datumCode))
-            else:
-                flag = self.mat.group('sub')
-
-        datumValue = self.getDatumValue(st)
-
-        pctCode = "%" + flag + siz + prc + fmtCode
-        val = pctCode % (datumValue)
-        if (self.mat.group('fmtCode') == 'Y'): val = ' -> ' + val
-        return val
-
-    def formatItem(self, st:os.stat_result, theTimeFormat:str=None) -> str:
+    def formatItem(self, st:os.stat_result, path:str='', theTimeFormat:str=None) -> str:
         """This gets the raw datum given its code and subcode, and then formats
         it as requested.
         This may raise ValueError, as for a bad sprintfCode.
         """
-        datum = self.getDatumValue(st)
-        if (self.typ == Epoch):
-            return self.formatTime(datum, theTimeFormat)
-        if (self.typ == Unsigned):
-            return self.sprintfCode % (datum)
-        else:
-            return self.sprintfCode % (datum)
+        if (self.esc): return self.escapes[self.esc]
+        val = self.getDatumValue(st, path)
+        if (val is None):                       # Not available on this platform
+            return self.padString('-')
+        if (self.fmtCode == 'S'):
+            if (self.typ == Epoch): val = self.formatTime(val, theTimeFormat)
+            elif (self.datum == 'u'): val = self.readableUserId(val)
+            elif (self.datum == 'g'): val = self.readableGroupId(val)
+            return self.sprintfCode % (str(val))
+        if (isinstance(val, str)):              # e.g. %DT
+            return self.padString(val)
+        if (self.fmtCode != 'F'): val = int(val)
+        return self.sprintfCode % (val)
 
-    def getDatumValue(self, st:os.stat_result) -> Any:
+    def getDatumValue(self, st:os.stat_result, path:str='') -> Any:
         """This gets the raw datum in raw form, given its code and subcode.
-
-        TODO: Fill in the remaining stat_result references.
+        Returns None if the datum is not available on this platform.
         """
+        d = self.datum
+        sub = self.subCode
+        asStr = (self.fmtCode == 'S')
+        if (sub and d not in 'pdrT'): raise ValueError(
+            "Sub-field '%s' not allowed with datum '%s'." % (sub, d))
+
         # Cases that use 'sub' code
-        if (self.datum == 'p'):                 # type and perm
-            return self.doPermissionBits(st, self.subCode, self.fmtCode)
+        if (d == 'p'):                          # type and perm
+            return self.doPermissionBits(st.st_mode, sub, asStr)
 
-        if (self.datum == 'd'):                 # device
-            # TODO: if (self.fmtCode == 's'): actual device name
-            # d gives a 4-byte int, where high order byte is major, low minor.
-            dev = st[stat.ST_DEV]
-            if (self.subCode == 'H'):                # major number
-                return str(dev >> 24)
-            elif (self.subCode == 'L'):              # minor number
-                return dev & 0xFF
-            elif (self.subCode == ''):               # raw number
-                return dev
-            else: raise ValueError(
-                "Unrecognized d self.subCode '%s'." % (self.subCode))
+        if (d in 'dr'):                         # device, or device # for specials
+            # TODO: if (asStr) and d=='d': actual device name
+            dev = st.st_dev if (d == 'd') else st.st_rdev
+            if (sub == 'H'): return os.major(dev)
+            if (sub == 'L'): return os.minor(dev)
+            if (sub == ''):  return dev
+            raise ValueError("Unrecognized %s subCode '%s'." % (d, sub))
 
-        elif (self.datum == 'r'):                    # dev # for special ***
-            assert (st[stat.S_IFBLK] or st[stat.S_IFCHR])
-            dev = st[stat.ST_DEV]
-            if (self.subCode == 'H'):                # major number
-                return dev
-            elif (self.subCode == 'L'):              # minor number
-                return dev
-            else: raise ValueError(
-                "Unrecognized r self.subCode '%s'." % (self.subCode))
+        if (d == 'T'):                          # file type like ls -F
+            return self.getFlag(st, shortName=(sub != 'H'))
 
-        elif (self.datum == 'T'):               # file type like ls -F   ***
-            # TODO: if (self.fmtCode == 's'): actual file type
-            if (self.subCode == 'H'):                # long form
-                return self.getFlag(st, shortName=False)
-            elif (self.subCode == 'L'):              # single-char self.flag
-                return self.getFlag(st, shortName=True)
-            else: raise ValueError(
-                "Unrecognized d self.subCode '%s'." % (self.subCode))
-
-        # Datetimes (returned as epoch times
-        # (stat has a -t [format] option, which passes these through strftime)
-        elif (self.datum in 'amcB'):
-            if (self.datum == 'a'):             # access time
-                tim = st[stat.ST_ATIME]
-            elif (self.datum == 'm'):           # mod time
-                tim = st[stat.ST_MTIME]
-            elif (self.datum == 'c'):           # cre time
-                tim = st[stat.ST_CTIME]
-            elif (self.datum == 'B'):           # inode birth time       ***
-                tim = st.st_birthtime
-            return tim
+        # Datetimes (returned as epoch times)
+        if (d == 'a'): return st.st_atime
+        if (d == 'm'): return st.st_mtime
+        if (d == 'c'): return st.st_ctime       # status change, not creation
+        if (d == 'B'):
+            bt = getattr(st, 'st_birthtime', None)
+            if (bt is None and not StatItem.warnedNoBirth):
+                StatItem.warnedNoBirth = True
+                warning0("Birth time (B) not available on this platform/Python; showing '-'.")
+            return bt
 
         # Numerics
-        elif (self.datum == 'i'):               # inode
-            return st[stat.ST_INO]
-        elif (self.datum == 'l'):               # hard link count
-            return st[stat.ST_NLINK]
-        elif (self.datum == 'u'):               # owner uid / user id
-            return st[stat.ST_UID]
-        elif (self.datum == 'g'):               # group id
-            return st[stat.ST_GID]
-        elif (self.datum == 'z'):               # self.size in bytes
-            return st[stat.ST_SIZE]
+        if (d == 'i'): return st.st_ino
+        if (d == 'l'): return st.st_nlink
+        if (d == 'u'): return st.st_uid
+        if (d == 'g'): return st.st_gid
+        if (d == 'z'): return st.st_size
+        if (d == 'b'): return getattr(st, 'st_blocks', None)
+        if (d == 'k'): return getattr(st, 'st_blksize', None)
+        if (d == 'v'): return getattr(st, 'st_gen', None)
+        if (d == 'f'): return getattr(st, 'st_flags', None)
 
-        #elif (self.datum == 'b'):               # num blocks             ***
-        #    return st.ST_XXX
-        #elif (self.datum == 'k'):               # optimal blockself.size ***
-        #    return st.ST_XXX
-        #elif (self.datum == 'v'):               # inode generation num   ***
-        #    return st.ST_XXX
+        # Not actually from 'stat' struct, but in stat(1)
+        if (d == 'N'): return path
+        if (d == 'R'): return os.path.realpath(path) if (path) else None
+        if (d == 'Y'):
+            if (not path or not stat.S_ISLNK(st.st_mode)): return ''
+            tgt = os.readlink(path)
+            return (' -> ' + tgt) if (self.explicitFmt and asStr) else tgt
+        if (d == 'Z'):
+            if (stat.S_ISBLK(st.st_mode) or stat.S_ISCHR(st.st_mode)):
+                return "%d,%d" % (os.major(st.st_rdev), os.minor(st.st_rdev))
+            return str(st.st_size)
 
-        # Other
-        #elif (self.datum == 'f'):               # user self.flags        ***
-        #    return st.ST_XXX
-
-        # Not actually from 'stat' struct, bit in stat(1)
-        #elif (self.datum == 'N'):               # file name              ***
-        #    # TODO: if (self.fmtCode == 's'): actual file name
-        #    return st[stat.ST_XXX]
-        #elif (self.datum == 'R'):               # file name              ***
-        #    # TODO: if (self.fmtCode == 's'): actual file name
-        #    return st[stat.ST_XXX]
-        #elif (self.datum == 'T'):               # file name              ***
-        #    # TODO: if (self.fmtCode == 's'): actual file name
-        #    return st[stat.ST_XXX]
-        #elif (self.datum == 'Y'):               # symlink target         ***
-        #    return st[stat.ST_XXX]
-        #elif (self.datum == 'Z'):               # rdev major,minor or self.size ***
-        #    return st[stat.ST_XXX]
-        else:
-            raise ValueError("Unrecognized datum code '%s'." % (self.datum))
+        raise ValueError("Unrecognized datum code '%s'." % (d))
 
     @staticmethod
     def getFlag(st:Union[os.stat_result, str], shortName:bool=True) -> str:
         """Return the same single character file type flag that "ls -F" would,
-        to append/suffix to this item. Can also provide a long form of it.
-        TODO: Find and add the non-short names that it wants....
+        to append/suffix to this item. With shortName=False, return a
+        descriptive name instead (as `stat %HT` does).
+        A path is lstat'ed, so symlinks are reported as such.
         """
         if (isinstance(st, str)):
-            st = os.stat(st)
+            st = os.lstat(st)
         mode = st.st_mode
-        if (stat.S_ISDIR(mode)):  return "/" if (shortName) else "/"
-        # TODO: Which executable bit(s) does ls -F actually report?
-        if (stat.S_ISLNK(mode)):  return "@" if (shortName) else "@"  # symlink
-        if (stat.S_ISSOCK(mode)): return "=" if (shortName) else "="  # socket
-        if (stat.S_ISFIFO(mode)): return "|" if (shortName) else "|"  # FIFO
-        # TODO: Is this not supported on MacOS or something?
-        #if (stat.S_ISWHT(mode)):  return "%" if (shortName) else "%"  # whiteout
-        #if (st.S_ISWHT):  return "%" if (shortName) else "%"  # whiteout
-        #if (st.S_IXUSR or st.S_IXGRP or st.S_IXOTH): return "*" if (shortName) else "*"
+        if (not shortName): return StatItem.readableFileType(mode)
+        if (stat.S_ISDIR(mode)):  return "/"
+        if (stat.S_ISLNK(mode)):  return "@"
+        if (stat.S_ISSOCK(mode)): return "="
+        if (stat.S_ISFIFO(mode)): return "|"
+        if (stat.S_ISWHT(mode)):  return "%"
+        if (stat.S_ISREG(mode) and (mode & 0o111)): return "*"  # any x bit, like ls
         return ""
 
     @staticmethod
-    def doPermissionBits(st:os.stat_result, subCode:str, fmtCode:str):
-        """Python 3.3 adds stat.filemode(mode), to gen the 10-char string.
+    def doPermissionBits(mode:int, subCode:str, asStr:bool):
+        """Return the requested part of the mode, following BSD `stat`:
+            H: file type; M: user rwx (S) or setuid/setgid/sticky bits (numeric);
+            L: group+other rwx (S) or mode & 0o777 (numeric); none: whole thing.
         """
-        if  (subCode == 'H'):
-            permFlags = ''
-            if (fmtCode == 's'):  # User permission bits
-                permFlags += 'r' if (st[stat.S_IRUSR]) else '-'
-                permFlags += 'w' if (st[stat.S_IWUSR]) else '-'
-                permFlags += 'x' if (st[stat.S_IXUSR]) else '-'
-            else:
-                permFlags = 'TYP'
-                return permFlags
-        elif (subCode == 'M'):
-            permFlags = ''
-            if (fmtCode == 's'):  # Group bits
-                permFlags += 'r' if (st[stat.S_IRGRP]) else '-'
-                permFlags += 'w' if (st[stat.S_IWGRP]) else '-'
-                permFlags += 'x' if (st[stat.S_IXGRP]) else '-'
-            else: # TODO ??? permissions subCodes?
-                permFlags += 'u' if (st[stat.S_ISUID]) else '-'
-                permFlags += 'g' if (st[stat.S_ISGID]) else '-'
-                permFlags += 's' if (st[stat.S_ISVTX]) else '-'
-            return permFlags
-        elif (subCode == 'L'):
-            permFlags = ''
-            if (fmtCode == 's'):  # Other bits
-                permFlags += 'r' if (st[stat.S_IROTH]) else '-'
-                permFlags += 'w' if (st[stat.S_IWOTH]) else '-'
-                permFlags += 'x' if (st[stat.S_IXOTH]) else '-'
-            else:
-                permFlags = 'UGO'  # TODO ??? more permissions flags
-            return permFlags
-        else: raise ValueError(
+        if (asStr):
+            s = stat.filemode(mode)             # e.g. '-rwxr-xr-x'
+            parts = { 'H': s[0], 'M': s[1:4], 'L': s[4:10], '': s }
+        else:
+            parts = { 'H': (mode >> 12) & 0o17, 'M': (mode >> 9) & 0o7,
+                      'L': mode & 0o777, '': mode }
+        if (subCode not in parts): raise ValueError(
             "Unrecognized p subCode '%s'." % (subCode))
-        return None  #st.ST_XXX
+        return parts[subCode]
 
     @staticmethod
     def readableFileSize(n:int) -> str:
         """Make a readable size like many -H options (or here, --human).
         """
         suffixes = " KMGTP"
-        rank = int(math.log(n, 1000))
-        if (rank >= len(suffixes)): rank = len(suffixes) - 1
-        if (rank == 0):
-            buf = "%d" % (n)
-        else:
-            scaled = n/(1000**rank)
-            buf = "%6.2f%s" % (scaled, suffixes[rank])
-        return buf
+        if (n < 1000): return "%d" % (n)
+        rank = min(int(math.log(n, 1000)), len(suffixes) - 1)
+        scaled = n/(1000**rank)
+        return "%6.2f%s" % (scaled, suffixes[rank])
 
     @staticmethod
     def readableFileType(mode:int, st:os.stat_result=None) -> str:
@@ -691,28 +614,34 @@ class StatItem:
         if (stat.S_ISPORT(mode)): return "Port"
         if (stat.S_ISSOCK(mode)): return "Socket"
         if (stat.S_ISWHT(mode)):  return "Whiteout"
-        if (stat.S_ISREG(mode)):  return "Rgular file"
-        raise ValueError("Could not identify type of file '%s'." % (st.__name__))
+        if (stat.S_ISREG(mode)):  return "Regular file"
+        raise ValueError("Could not identify file type from mode 0o%o." % (mode))
 
     @staticmethod
     def readableUserId(uid:int) -> str:
-        """Numeric to string user id.
+        """Numeric to string user id (or the number, if there's no such user).
         """
-        return pwd.getpwuid(uid).pw_name
+        try:
+            return pwd.getpwuid(uid).pw_name
+        except KeyError:
+            return str(uid)
 
     @staticmethod
     def readableGroupId(gid:int) -> str:
-        """Numeric to string group id.
+        """Numeric to string group id (or the number, if there's no such group).
         """
-        return grp.getgrgid(gid).gr_name
+        try:
+            return grp.getgrgid(gid).gr_name
+        except KeyError:
+            return str(gid)
 
     @staticmethod
-    def formatTime(epochTime:int, f:str=None) -> str:
+    def formatTime(epochTime:float, f:str=None) -> str:
         if (f is None): f = "%a, %d %b %Y %H:%M:%S %Z"
-        return time.strftime(f, epochTime)
+        return time.strftime(f, time.localtime(epochTime))
 
     @staticmethod
-    def epochTimeToAsctime(epochTime:int, local:bool=False) -> str:
+    def epochTimeToAsctime(epochTime:float, local:bool=True) -> str:
         if (local): structTime = time.localtime(epochTime)
         else: structTime = time.gmtime(epochTime)
         return time.asctime(structTime)
@@ -730,11 +659,15 @@ class PowerStat:
     (see https://docs.python.org/3/library/stat.html)
     """
 
-    def __init__(self, statFormat:str=None, timeFormat:str=None):
+    def __init__(self, statFormat:str=None, timeFormat:str=None,
+        followLinks:bool=False):
         """Parse a `stat -f` argument into an array of literals and %-items.
+        @param followLinks: If True, use stat() (like `stat -L`), not lstat().
         """
+        if (statFormat is None): statFormat = statFormats["ls_l"]
         self.itemExpr = StatItem.getItemRegex()
         self.statFormat = statFormat
+        self.followLinks = followLinks
         self.theItems = []  # A mix of StatItems and literal strs
         lastEnd = 0
         for mat in re.finditer(self.itemExpr, statFormat):
@@ -757,14 +690,20 @@ class PowerStat:
             self.timeFormat = timeFormat
 
     def format(self, path:str) -> str:
-        st = os.stat(path)
+        st = os.stat(path) if (self.followLinks) else os.lstat(path)
+        return self.formatStat(st, path)
+
+    def formatStat(self, st:os.stat_result, path:str='') -> str:
+        """Format an already-obtained stat result. `path` is needed for
+        N, R, and Y.
+        """
         buf = ''
         for i, thisItem in enumerate(self.theItems):
             if (isinstance(thisItem, str)):
                 buf += thisItem
             elif (isinstance(thisItem, StatItem)):
                 try:
-                    buf += "%s" % thisItem.formatItem(st, theTimeFormat=args.timeFormat)
+                    buf += thisItem.formatItem(st, path, theTimeFormat=self.timeFormat)
                 except ValueError as e:
                     fatal("format error, derived sprintf code '%s':\n    %s\n%s" %
                         (thisItem.sprintfCode, thisItem.tostring(), e))
@@ -774,13 +713,10 @@ class PowerStat:
 
     @staticmethod
     def getDatumValueByName(st:os.stat_result, datumName:str):
-        try:
-            return st.__getitem__[datumName]
-        except KeyError:
-            return None
+        return getattr(st, datumName, None)
 
 
-linuxFormat = """File: "%s"
+linuxFormat = """  File: "%s"
   Size: %-12s         FileType: %s
   Mode: (%04o/%10s)         Uid: (%5d/ %s)  Gid: (%5d/ %s)
 Device: %s   Inode: %-10d Links: %d
@@ -788,71 +724,62 @@ Access: %s
 Modify: %s
 Change: %s"""
 
-def getLinuxFormat(path, st:os.stat_result) -> str:
-    if (args.human): sizeStr = StatItem.readableFileSize(st[stat.ST_SIZE])
-    else: sizeStr = "%s" % (st[stat.ST_SIZE])
+def getLinuxFormat(path:str, st:os.stat_result, human:bool=False) -> str:
+    md = st.st_mode
+    if (human): sizeStr = StatItem.readableFileSize(st.st_size)
+    else: sizeStr = "%s" % (st.st_size)
 
     buf = linuxFormat % (
         path,
-        sizeStr, StatItem.readableFileType(md, st),
-        mdLow, stat.filemode(md),
-        st[stat.ST_UID], StatItem.readableUserId(st[stat.ST_UID]),
-        st[stat.ST_GID], StatItem.readableGroupId(st[stat.ST_GID]),
-        st[stat.ST_DEV], st[stat.ST_INO], st[stat.ST_NLINK],
-        StatItem.epochTimeToAsctime(st[stat.ST_ATIME]),
-        StatItem.epochTimeToAsctime(st[stat.ST_MTIME]),
-        StatItem.epochTimeToAsctime(st[stat.ST_CTIME])
+        sizeStr, StatItem.readableFileType(md),
+        stat.S_IMODE(md), stat.filemode(md),
+        st.st_uid, StatItem.readableUserId(st.st_uid),
+        st.st_gid, StatItem.readableGroupId(st.st_gid),
+        "%d,%d" % (os.major(st.st_dev), os.minor(st.st_dev)),
+        st.st_ino, st.st_nlink,
+        StatItem.epochTimeToAsctime(st.st_atime),
+        StatItem.epochTimeToAsctime(st.st_mtime),
+        StatItem.epochTimeToAsctime(st.st_ctime)
     )
+    birth = getattr(st, 'st_birthtime', None)
+    if (birth is not None):
+        buf += "\n Birth: %s" % (StatItem.epochTimeToAsctime(birth))
     return buf
-
-# Based on what I see in MacOS Big Sur.
-# It just space-separates decimal fields, no fixed widths. Octal for mode, though.
-rawWidths = "8 6 %s 2 3 2 1 4 10 10 10 10 4 0 5"
-#rawFormat = re.sub(r"(\d+)", "%\\1d", rawWidths) + " %s"
-rawFormat = re.sub(r"(\d+)", "%d", rawWidths) + " %s"
-#print(rawFormat)
 
 def getRawFormat(path:str, st:os.stat_result) -> str:
-    #print(type(st))
-    #for k in dir(st):
-    #    if (k.startswith("__")): continue
-    #    print("    %-16s -- %s" % (k, getattr(st, k)))
-
-    modeStr = "%06o" % (st.st_mode)
-    buf = rawFormat % (
-        st[stat.ST_DEV],
-        st[stat.ST_INO],
-        modeStr,
-        st[stat.ST_NLINK],
-        st[stat.ST_UID],
-        st[stat.ST_GID],
-        0,  # ?????
-        st[stat.ST_SIZE],
-        st[stat.ST_ATIME],    # Also st_atime_ns, etc?
-        st[stat.ST_MTIME],
-        st[stat.ST_CTIME],
-
-        st.st_birthtime,      # FreeBSD and Mac -- No ST_ alias
-        st.st_blksize,        # No ST_ alias
-        st.st_blocks,         # No ST_ alias  # TODO Could be swapped w/ rdev?
-        st.st_rdev,           # No ST_ alias
-
-        #st.st_flag,          # No ST_ alias
+    """Like BSD `stat -r`: space-separated decimal fields, but octal mode.
+    """
+    fields = [
+        st.st_dev,
+        st.st_ino,
+        "0%o" % (st.st_mode),
+        st.st_nlink,
+        st.st_uid,
+        st.st_gid,
+        st.st_rdev,
+        st.st_size,
+        int(st.st_atime),     # Also st_atime_ns, etc?
+        int(st.st_mtime),
+        int(st.st_ctime),
+        int(getattr(st, 'st_birthtime', 0)),  # FreeBSD, Mac, Windows; not Linux
+        st.st_blksize,
+        st.st_blocks,
+        getattr(st, 'st_flags', 0),           # BSD/Mac
         #st.st_gen,           # FreeBSD?
         #st.st_fstype,        # Solaris
-        #st.st_rsize,         # Mac -- No ST_ alias
-        #st.st_creator,       # Mac -- No ST_ alias
-        #st.st_type,          # Mac -- No ST_ alias
+        #st.st_rsize,         # Mac
+        #st.st_creator,       # Mac
+        #st.st_type,          # Mac
         path
-    )
-    return buf
+    ]
+    return " ".join(str(x) for x in fields)
 
 ###############################################################################
 # Main
 #
 if __name__ == "__main__":
     # Default formats
-    statFormat0 = "-%Hu%Mu%Lu%Hg%Mg%Lg%Ho%Mo%Lo  %8su %8sg %6ds %12sm %sn"
+    statFormat0 = statFormats["ls_l"]
     timeFormat0 = "%Y-%m-%dT%H:%M:%S %Z"
     import argparse
     def processOptions():
@@ -868,6 +795,9 @@ if __name__ == "__main__":
             help='Colorize the output.')
         # "flags", "-f", action="store_true",
         parser.add_argument(
+            "--dereference", "-L", action="store_true",
+            help='For symlinks, report on the target (stat), not the link (lstat).')
+        parser.add_argument(
             "--oformat", "--output-format", type=str,
             choices = [ "plain", "html", "xsv", "csv", "tsv" ],
             default="plain",
@@ -876,7 +806,6 @@ if __name__ == "__main__":
             "--human", "-H", action="store_true",
             help='Show file size in human-readable form (KMGTP suffixes).')
         # "ls-format", "-l", action="store_true",
-        # "link-per-se", "-L", action="store_true",
         parser.add_argument(
             "--namedStatFormat", "--named-stat-format", type=str, default=None,
             choices=statFormats.keys(),
@@ -927,30 +856,26 @@ if __name__ == "__main__":
     args = processOptions()
     ender = "" if (args.no_newline) else "\n"
 
-    if (not args.quiet):
-        warning0("Stat format spec is: '%s'" % (args.statFormat))
-    ps = PowerStat(args.statFormat, args.timeFormat)
+    warning1("Stat format spec is: '%s'" % (args.statFormat))
+    ps = PowerStat(args.statFormat, args.timeFormat, followLinks=args.dereference)
 
     if (len(args.files) == 0):
         warning0("stat.py: No files specified....")
         sys.exit()
-    f0 = ""
     for f0 in args.files:
         try:
-            st0 = os.stat(f0)
-            md:int = st0.st_mode
-            mdHigh = md & 0o7777
-            mdLow = md | 0o7777
-        except IOError as e0:
-            sys.stderr.write("Error statting '%s':\n    %s" % (f0, e0))
+            st0 = os.stat(f0) if (args.dereference) else os.lstat(f0)
+        except OSError as e0:
+            sys.stderr.write("Error statting '%s':\n    %s\n" % (f0, e0))
             continue
 
-        buf0 = ""
         if (args.x):
-            buf0 = getLinuxFormat(f0, st0)
+            buf0 = getLinuxFormat(f0, st0, human=args.human)
         elif (args.raw):
             buf0 = getRawFormat(f0, st0)
         else:
-            buf0 = ps.format(f0)
+            buf0 = ps.formatStat(st0, f0)
         print(buf0, end=ender)
-        if (mdHigh): print("    *** mode has high bit(s): %5x ***" % (md))
+        # Bits above S_IFMT|07777 would be truly unexpected:
+        if (st0.st_mode & ~0o177777 and not args.quiet):
+            warning0("    *** mode has unexpected high bit(s): 0o%o ***" % (st0.st_mode))

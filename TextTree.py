@@ -168,7 +168,7 @@ def doOneFile(path):
         fh = sys.stdin
     else:
         try:
-            fh = codecs.open(path, "rb", encoding=args.iencoding)
+            fh = codecs.open(path, "r", encoding=args.iencoding)
         except IOError as e:
             sys.stderr.write("Cannot open '%s':\n    %s" %
                 (e)); stats["readError"] += 1

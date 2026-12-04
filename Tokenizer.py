@@ -1860,7 +1860,7 @@ Visit Lake Chargoggagoggmanchauggagoggchaubunagungamaugg.
         doSmokeTest(tok)
     else:
         for path in args.files:
-            fh0 = codecs.open(path, "rb", encoding=args.iencoding)
+            fh0 = codecs.open(path, "r", encoding=args.iencoding)
             doOneFile(path, fh0, tok)
             fh0.close()
 

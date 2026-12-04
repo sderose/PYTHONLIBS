@@ -3557,10 +3557,10 @@ if __name__ == "__main__":
 
     for path in args.files:
         print("\n******* Starting file %s." % (path))
-        infh0 = codecs.open(path, "rb", encoding=args.iencoding)
+        infh0 = codecs.open(path, "r", encoding=args.iencoding)
 
         if (args.c):
-            outfh0 = codecs.open(path+".out", "rb", encoding=args.iencoding)
+            outfh0 = codecs.open(path+".out", "r", encoding=args.iencoding)
             convert(infh0, indx0, inschema0, outfh0, outdx0, outschema0)
             outfh0.close()
         elif (args.sax):

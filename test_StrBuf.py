@@ -65,7 +65,7 @@ args = SimpleNamespace(**{
 
 def loadDict(path:str="/usr/share/dict/words") -> List:
     theWords = []
-    with codecs.open(path, "rb", encoding="utf-8") as ifh:
+    with codecs.open(path, "r", encoding="utf-8") as ifh:
         theWords.extend([ x.strip() for x in ifh.readlines() ])
         print("Loaded %d words from %s." % (len(theWords), path))
     return theWords

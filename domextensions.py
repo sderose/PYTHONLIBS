@@ -2812,7 +2812,7 @@ class Emitter:
             self.string = ""
         elif (where == "FILE"):
             self.file = arg
-            self.fh = codecs.open(self.file, "rb", encoding="utf-8")
+            self.fh = codecs.open(self.file, "r", encoding="utf-8")
         elif (where == "FH"):
             self.fh = arg
         elif (where == "CALLBACK"):
@@ -3382,7 +3382,7 @@ if __name__ == "__main__":
         args.files.append(tfileName)
 
     for path0 in args.files:
-        fh0 = codecs.open(path0, "rb", encoding="utf-8")
+        fh0 = codecs.open(path0, "r", encoding="utf-8")
         theDOM = xml.dom.minidom.parse(fh0)
         fh0.close()
         theDoc = theDOM.renameByTagName('p', 'para')

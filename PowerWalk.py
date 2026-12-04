@@ -2058,7 +2058,7 @@ class PowerWalk:
 
     #import io
     def fetchWebloc(self, path:str) -> io.StringIO:
-        with codecs.open(path, "rb", encoding="utf-8") as wfh:
+        with codecs.open(path, "r", encoding="utf-8") as wfh:
             xml = wfh.read()
         mat = re.match(r"<string>(.*?)<string>", xml)
         if (not mat):

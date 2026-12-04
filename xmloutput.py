@@ -1671,7 +1671,7 @@ if __name__ == "__main__":
             warning("\n\n" + ("#" * 79))
             warning("####### XmlOutput: '%s'" % (path))
             try:
-                fh = codecs.open(path, "rb", encoding=args.encoding)
+                fh = codecs.open(path, "r", encoding=args.encoding)
                 dom = html5lib.parse(fh, treebuilder="dom")
             except IOError:
                 warning("    Cannot open or parse '%s'." % (path))

@@ -62,12 +62,17 @@ Maybe try monkey-patching it onto the base class instead?
 
 ==Top==
 
-* Option to pipe to $PAGER.
-* Allow 'description' to be taken from a file.
+* Sync with zsh_argparse
+    * Types: INT HEXINT OCTINT ANYINT BOOL FLOAT PROB LOGPROB
+      STR CHAR TOKEN UTOKEN TOKENS UTOKENS REGEX PATH URL LANG
+      TIME DATE DATETIME DURATION EPOCH
+
+* Pattern facet
+* Option to pipe to $PAGER
+* Allow 'description' to be taken from a file
 * Auto hyphen/underscore convention
 * Auto shortening of metavars
 * toggles
-* Arg that takes 2 following values, or a name=value pair?
 * Min uniq abbreviations for `choices` options
 
 ==Misc==
@@ -86,8 +91,8 @@ Perhaps hide them under a secondary command, such as --help-all.
 * braced group? paren/brack/brace, goes to balance (mod \\)
 * dict? works like append but add to a dict, with const value or serial num.
 * tuples?
-* XSD types
-* type "type", that accepts defined type names.
+* XSD types?
+* type "type", that accepts defined type names?
 * "globbable"?
 * IEEE that accepts +/- inf, NaN, -0.
 * Comparison args (cf *nix `find`)?  -xattr whereFrom=~/foo.bar/ or -xattr foo<=12

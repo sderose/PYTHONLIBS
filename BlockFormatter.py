@@ -678,7 +678,7 @@ if __name__ == "__main__":
 
     for path0 in args.files:
         lg.info("\n******* Starting test file '%s'" % (path0))
-        fh0 = codecs.open(path0, "rb", encoding=args.iencoding)
+        fh0 = codecs.open(path0, "r", encoding=args.iencoding)
         testText = fh0.read()
         if (args.split):
             print("*** Just splitting")

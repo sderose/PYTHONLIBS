@@ -454,7 +454,7 @@ def CreateTableFromCSV(self, path:str, hasHeader:bool=True, fsplitArgs:Dict=None
     if (not fsplitArgs):
         fsplitArgs = { "quote":'"', "delim":"," }
 
-    ifh = codecs.open(path, "rb", encoding="utf-8")
+    ifh = codecs.open(path, "r", encoding="utf-8")
 
 
     # Process the head
