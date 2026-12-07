@@ -17,7 +17,7 @@ __metadata__ = {
     "type"         : "http://purl.org/dc/dcmitype/Software",
     "language"     : "Python 3.7",
     "created"      : "2018-09-04",
-    "modified"     : "2023-03-01",
+    "modified"     : "2026-12-07",
     "publisher"    : "http://github.com/sderose",
     "license"      : "https://creativecommons.org/licenses/by-sa/3.0/"
 }
@@ -161,6 +161,9 @@ In the meantime, callers could build that into a custom normalization function.
 2021-07-18: Cleanup.
 2023-03-01: Add findAbbrev(), improve names and typehints.
 2024-02-18: Add __eq__(), findByAbbrev().
+2026-12-07: Fix __contains__, __delitem__, iteration, sortNorm; exact match
+wins in findAbbrev(), which returns the real key; get/pop/popitem/setdefault/
+update normalize; drop debug print and LooseDictIterator.
 
 
 =Rights=
@@ -209,8 +212,6 @@ class LooseDict(dict):
         happens to normalize to the same thing.
         """
         normKey = self.getNormKey(someKey)
-        print("in setitem for '%s', norm='%s', val='%s'." %
-            (someKey, normKey, value))
         if (normKey in self._normKeys):
             oldRealKey = self._normKeys[normKey]
             super(LooseDict, self).__delitem__(oldRealKey)
@@ -225,8 +226,8 @@ class LooseDict(dict):
 
     def __delitem__(self, key) -> None:
         normKey = self.getNormKey(key)
-        realKey = self._normKeys[normKey]
-        del self[realKey]
+        realKey = self._normKeys.pop(normKey)
+        super(LooseDict, self).__delitem__(realKey)
 
     def __eq__(self, dict_, valueNormer:Callable=None):
         """Compare *normalized* keys, not real keys (use superclass to compare
@@ -269,29 +270,65 @@ class LooseDict(dict):
         return super(LooseDict, self).clear()
 
     def copy(self):
-        newld = LooseDict(normFunc=self.normFunc)
+        newld = LooseDict(normFunc=self.normFunc, sorter=self.sorter)
         for kk in self.keys():
             newld[kk] = self[kk]
         return newld
+
+    # dict's own versions of these don't go through __getitem__ etc.,
+    # so they would see only the real keys.
+    #
+    def get(self, key:Any, default:Any=None) -> Any:
+        normKey = self.getNormKey(key)
+        if (normKey not in self._normKeys): return default
+        return super(LooseDict, self).__getitem__(self._normKeys[normKey])
+
+    _NOARG = object()
+
+    def pop(self, key:Any, default:Any=_NOARG) -> Any:
+        normKey = self.getNormKey(key)
+        if (normKey not in self._normKeys):
+            if (default is LooseDict._NOARG): raise KeyError(key)
+            return default
+        realKey = self._normKeys.pop(normKey)
+        return super(LooseDict, self).pop(realKey)
+
+    def popitem(self) -> tuple:
+        realKey, value = super(LooseDict, self).popitem()
+        del self._normKeys[self.getNormKey(realKey)]
+        return realKey, value
+
+    def setdefault(self, key:Any, default:Any=None) -> Any:
+        normKey = self.getNormKey(key)
+        if (normKey in self._normKeys):
+            return super(LooseDict, self).__getitem__(self._normKeys[normKey])
+        self[key] = default
+        return default
+
+    def update(self, other:Any=(), **kwargs) -> None:
+        if (hasattr(other, "keys")):
+            for k in other.keys(): self[k] = other[k]
+        else:
+            for k, v in other: self[k] = v
+        for k, v in kwargs.items(): self[k] = v
 
     def __iteritems__(self, sortNorm:bool=False, reverse:bool=False):
         """Returns all the (realkey, value) pairs, possibly sorted.
         """
         if (sortNorm):
-            skeys = self.keys()
-        else:
             skeys = sorted(self.keys(), key=self.getNormKey, reverse=reverse)
+        else:
+            skeys = list(self.keys())
         for kk in skeys: yield kk, self[kk]
         return None
 
     def __iter__(self):
-        """Return an iterator for the object.
+        """Iterate over the real keys, in the order given by self.sorter.
         """
-        return LooseDictIterator(self)
+        return iter(self.sorter(self.keys()))
 
     def __contains__(self, key):
-        normKey = self.getNormKey(key)
-        return super(LooseDict, self).__contains__(normKey)
+        return self.getNormKey(key) in self._normKeys
 
     ### Support for finding by unique abbreviations.
     #
@@ -299,23 +336,25 @@ class LooseDict(dict):
         """Like findAbbrev() but returns the value (or None).
         """
         theKey = self.findAbbrev(key)
-        if (not theKey): return None
+        if (theKey is None): return None
         return self[theKey]
 
     def findAbbrev(self, key:Any) -> Any:
         """Finds all the matches in the dict, that the given key abbreviates.
-        If there's exactly one, return it; otherwise return None (fail).
+        An exact (normalized) match wins even if it also abbreviates other
+        keys ("split" vs. "split-at"); otherwise, if exactly one key matches,
+        return it; otherwise return None (fail). The real key is returned.
         This is the typical behavior for matching command-line option names.
 
         TODO: Add a way to get all the existing keys that a given key abbreviates,
         even if ambiguous.
         """
-        if (self.normFunc): normKey = self.normFunc(key)
-        else: normKey = key
+        normKey = self.getNormKey(key)
+        if (normKey in self._normKeys): return self._normKeys[normKey]
         matches = []
         for k in self._normKeys:
             if (k.startswith(normKey)): matches.append(k)
-        if (len(matches) == 1): return matches[0]
+        if (len(matches) == 1): return self._normKeys[matches[0]]
         return None
 
     ### Provide several predictable normalizer functions
@@ -346,28 +385,11 @@ class LooseDict(dict):
     def unormalize(s:str, form:str="NFC", ignoreCase:bool=True) -> str:
         """Provide easy access to the Unicode normalizations.
         """
-        if (form == "NFKD"): s2 = unicodedata.normalize('NFKD', s)
-        elif (form == "NFD"): s2 = unicodedata.normalize('NFD', s)
-        elif (form == "NFKC"): s2 = unicodedata.normalize('NFKC', s)
-        elif (form == "NFC"): s2 = unicodedata.normalize('NFC', s)
+        if (form not in ("NFKD", "NFD", "NFKC", "NFC")):
+            raise ValueError("Unknown Unicode normalization form '%s'." % (form))
+        s2 = unicodedata.normalize(form, s)
         if (ignoreCase): s2 = s2.lower()
         return s2
-
-
-###############################################################################
-#
-class LooseDictIterator:
-    """Also used for class normdict, below.
-    """
-    def __init__(self, theLD):
-        self.theLD = theLD
-        if (theLD.sorter):
-            self.keySeq = sorted(theLD.keys(), compare=theLD.sorter)
-        else:
-            self.keySeq = sorted(theLD.keys())
-
-    def __next__(self):
-        for k in self.keySeq: yield self.theLD[k]
 
 
 ###############################################################################
@@ -487,7 +509,7 @@ class normdict(dict):
             raise KeyError
 
     def __iter__(self):
-        return LooseDictIterator(self)
+        return iter(self.theDict)
 
     def __contains__(self, key):
         if (self.normFunc): normKey = self.normFunc(key)
